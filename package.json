@@ -1,0 +1,18 @@
+{
+  "name": "foundra-receipt-anchor",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "lake build && lake exe lean-svm build FoundraReceiptAnchor Foundra.ReceiptAnchor.entrypoint -o build/receipt-anchor.so --certify",
+    "test": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "@solana-program/system": "0.14.0",
+    "@solana/kit": "8.0.0",
+    "litesvm": "1.6.3"
+  },
+  "license": "MIT"
+}
