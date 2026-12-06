@@ -20,9 +20,15 @@ Send a 32-byte digest with two accounts in order. The first is a writable receip
 
 [The Lean source](FoundraReceiptAnchor.lean) proves that a sealed record rejects another write without changing memory, a successful seal sets its version, missing signatures leave memory unchanged, and invalid digest lengths fail before any write. LiteSVM checks the compiled program separately, including account ownership, size, and transaction signer roles. The proofs cover the stated properties within lean-svm’s runtime model. A commitment establishes the file’s bytes and the publishing key. Use the application’s own verifier to check claims or signatures inside the file.
 
-## Devnet rehearsal
+## Live devnet example
 
-The program has been validated locally. To rehearse deployment, prepare a dedicated test publisher funded with devnet SOL and separate CLI keypairs for the program, buffer, and receipt. Keep the keypairs outside the repository. Set the variables below to their file paths and use a synthetic receipt for this example.
+The deployed 1,456-byte program matches the certified build. Its SHA-256 is `46bf177cb74c5307513082efcd5df3fa5de472d54be93eac38985ae593042043`. [Program on Solana Explorer](https://explorer.solana.com/address/AHrSGiiiKs976UwhbM4NQynUmAQUcBp67D9zRGUxFTSY?cluster=devnet)
+
+The test publisher anchored a synthetic x402 receipt with SHA-256 `73dce5f08bd68fb27763b3623b87ef530ea5dc79dac1acaa3297a0c4c6344fb6`. Account creation and publication used 230 compute units and paid a 10,000-lamport transaction fee, separate from the rent-exempt account balance. [Finalized transaction](https://explorer.solana.com/tx/2HuDdAu7cWP57UaidhVnGCqhSsBirNUoH3PnKDnreK4XGwxuVYrtqCRs91AESgwGTNee8aU4vBcZpnQWoNihSP3y?cluster=devnet) · [Receipt account](https://explorer.solana.com/address/CJiw4aeHtrqCLBfUzM8kCLFVsU81q4AYDjh89UjkHKgc?cluster=devnet)
+
+## Deploy your own devnet instance
+
+Prepare a dedicated test publisher funded with devnet SOL and separate CLI keypairs for the program, buffer, and receipt. Keep the keypairs outside the repository. Set the variables below to their file paths and use a synthetic receipt for this example.
 
 ```sh
 solana --url https://api.devnet.solana.com --keypair "$PUBLISHER_KEY" program deploy \
@@ -34,3 +40,13 @@ cmp build/receipt-anchor.so "$DUMP_FILE" && node publish.mjs "$PROGRAM_ID" "$PUB
 ```
 
 The publisher checks the devnet genesis hash, submits the digest, and verifies the account after finality. Re-run the command with the same receipt key and bytes to verify the existing record. For a local validator, pass its loopback RPC URL as the last argument.
+
+## Verify an existing receipt
+
+Obtain the expected program and publisher addresses from a source you trust. Use the address of the receipt account and the original receipt file. The verifier needs no signer and reads at finalized commitment.
+
+```sh
+node verify.mjs "$PROGRAM_ID" "$RECEIPT_ADDRESS" "$PUBLISHER_ADDRESS" receipt.json
+```
+
+The command prints the verified digest and exits with an error if the account is missing, has the wrong owner or publisher, or stores a different digest. It sends the account address to the RPC and hashes the file locally. Pass a loopback RPC URL as the final argument to test against a local validator.
