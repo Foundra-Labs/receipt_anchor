@@ -50,3 +50,9 @@ node verify.mjs "$PROGRAM_ID" "$RECEIPT_ADDRESS" "$PUBLISHER_ADDRESS" receipt.js
 ```
 
 The command prints the verified digest and exits with an error if the account is missing, has the wrong owner or publisher, or stores a different digest. It sends the account address to the RPC and hashes the file locally. Pass a loopback RPC URL as the final argument to test against a local validator.
+
+## Contribute
+
+Open an issue to share a reproducibility result or propose a focused change in a pull request from your fork. Include the release tag or commit, the command you ran, and the expected and observed results. Run the [build and test commands](#build-and-try-it) for the affected release. Use a synthetic receipt or public Solana devnet records in examples. Maintainers review pull requests and handle releases.
+
+Send vulnerability reports through the [security policy](SECURITY.md).
