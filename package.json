@@ -6,7 +6,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "lake build && lake exe lean-svm build FoundraReceiptAnchor Foundra.ReceiptAnchor.entrypoint -o build/receipt-anchor.so --certify",
+    "build": "lake build && npm run build:certify",
+    "build:certify": "lake exe lean-svm build FoundraReceiptAnchor Foundra.ReceiptAnchor.entrypoint -o build/receipt-anchor.so --certify",
     "test": "node smoke.mjs"
   },
   "devDependencies": {

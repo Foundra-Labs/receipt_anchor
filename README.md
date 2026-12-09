@@ -14,6 +14,17 @@ npm test
 
 The build checks the Lean proofs and compiles `build/receipt-anchor.so` with [lean-svm](https://github.com/aeyakovenko/lean-svm) in `--certify` mode. The test runs this exact binary in LiteSVM. Use `npm test -- receipt.json` to try your own receipt file. The default test uses a synthetic receipt.
 
+### Verify the CI build logs
+
+The verification workflow uploads `receipt-anchor-lean-build-<attempt>` with the original `lake build` stdout, stderr, and a receipt. The receipt records the checked-out commit, the Lean and Lake pin file hashes, and the build exit status. [Receipt Anchor verification runs](https://github.com/Foundra-Labs/receipt_anchor/actions/workflows/verify.yml)
+
+Download the artifact while signed in to GitHub and extract it into `lean-build-logs`. Run the workflow's pinned verifier to check both logs against the receipt.
+
+```sh
+curl -fsSLo lean-ci.mjs https://raw.githubusercontent.com/Foundra-Labs/lean-directory/d1b6b96622298557f6ee106222729da8e6aa2711/scripts/lean-ci.mjs
+node lean-ci.mjs verify lean-build-logs
+```
+
 ## Program interface
 
 Send a 32-byte digest with two accounts in order. The first is a writable receipt account owned by this program with 72 bytes of data. The second is the publisher. They must be distinct and both sign. The instruction writes a version of 1 in the first eight bytes, the publisher in the next 32 bytes, and the digest in the final 32 bytes. [The client](client.mjs) builds the instruction and verifies an account against a file.
