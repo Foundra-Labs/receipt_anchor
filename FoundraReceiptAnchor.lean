@@ -150,11 +150,25 @@ theorem malformedDigestUnchanged (receipt publisher programId : Ptr) (ix : ByteS
       (Err.invalidInstructionData, state) := by
   simp [publish, SolanaM.runEntry, Bind.bind, SolanaM.bind, SolanaM.require, SolanaM.fail, wrongLength]
 
+/-- The account metadata, owner and size checks for a publication. Signer flags are
+    the ones supplied by the runtime in the serialized account views. -/
+structure PublishGuards (receipt publisher : AccountView) (programId : Ptr)
+    (ix : ByteSlice) (state : SvmState) : Prop where
+  digestLength : ix.len = digestSize
+  receiptNonDup : state.readU8 receipt = ABI.nonDupMarker
+  publisherNonDup : state.readU8 publisher = ABI.nonDupMarker
+  receiptSigned : state.readU8 (receipt + ABI.accIsSignerOffset) ≠ 0
+  publisherSigned : state.readU8 (publisher + ABI.accIsSignerOffset) ≠ 0
+  receiptWritable : state.readU8 (receipt + ABI.accIsWritableOffset) ≠ 0
+  ownerMatches : readPubkey state (AccountView.ownerPtr receipt) = readPubkey state programId
+  recordLength : state.readU64 (receipt + ABI.accDataLenOffset) = recordSize
+
 private theorem publishDispatch (receipt publisher : AccountView) (programId : Ptr)
     (ix : ByteSlice) (state : SvmState) :
     (∃ code, code ≠ 0 ∧ publish receipt publisher programId ix state = .err code state) ∨
-      publish receipt publisher programId ix state =
-        initializeRecord receipt (AccountView.keyPtr publisher) ix.ptr state := by
+      (PublishGuards receipt publisher programId ix state ∧
+        publish receipt publisher programId ix state =
+          initializeRecord receipt (AccountView.keyPtr publisher) ix.ptr state) := by
   have owner := (pubkeyEq_ok_iff (AccountView.ownerPtr receipt) programId
     (decide (readPubkey state (AccountView.ownerPtr receipt) = readPubkey state programId))
     state state).mpr ⟨rfl, rfl⟩
@@ -184,7 +198,15 @@ private theorem publishDispatch (receipt publisher : AccountView) (programId : P
   case neg => exact Or.inl ⟨Err.illegalOwner, by decide, by simp [ownerMatches, SolanaM.fail]⟩
   simp only [ownerMatches, decide_true, ↓reduceIte, SolanaM.pure]
   by_cases dataSize : (state.readU64 (receipt + ABI.accDataLenOffset) == recordSize) = true
-  · exact Or.inr (by simp [dataSize, SolanaM.pure])
+  · refine Or.inr ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ownerMatches, ?_⟩, ?_⟩
+    · simpa using length
+    · simpa using receiptFull
+    · simpa using publisherFull
+    · simpa using receiptSigned
+    · simpa using publisherSigned
+    · simpa using receiptWritable
+    · simpa using dataSize
+    · simp [dataSize, SolanaM.pure]
   · exact Or.inl ⟨Err.invalidAccountData, by decide, by simp [dataSize, SolanaM.fail]⟩
 
 /-- Every rejected publication against a sealed account leaves the entire input state unchanged. -/
@@ -193,7 +215,8 @@ theorem sealedPublishUnchanged (receipt publisher : AccountView) (programId : Pt
     (sealed : state.readU64 (AccountView.dataPtr receipt) ≠ 0) :
     let (code, after) := SolanaM.runEntry (publish receipt publisher programId ix) state
     code ≠ 0 ∧ after = state := by
-  rcases publishDispatch receipt publisher programId ix state with ⟨code, nonzero, rejected⟩ | routed
+  rcases publishDispatch receipt publisher programId ix state with
+    ⟨code, nonzero, rejected⟩ | ⟨_, routed⟩
   · simpa [SolanaM.runEntry, rejected] using nonzero
   · have unchanged := sealedRecordUnchanged receipt (AccountView.keyPtr publisher) ix.ptr state sealed
     have run : SolanaM.runEntry (publish receipt publisher programId ix) state =
@@ -217,7 +240,8 @@ theorem successfulPublishInstallsFields (receipt publisher : AccountView) (progr
       readPubkey state (AccountView.keyPtr publisher) ∧
     readPubkey result (AccountView.dataPtr receipt + digestOffset) = readPubkey state ix.ptr := by
   by_cases empty : state.readU64 (AccountView.dataPtr receipt) = 0
-  · rcases publishDispatch receipt publisher programId ix state with ⟨_, nonzero, rejected⟩ | routed
+  · rcases publishDispatch receipt publisher programId ix state with
+      ⟨_, nonzero, rejected⟩ | ⟨_, routed⟩
     · simp only [SolanaM.runEntry, rejected, Prod.mk.injEq] at accepted
       exact (nonzero accepted.1).elim
     · have seals := sealInstallsPublisherAndDigest receipt (AccountView.keyPtr publisher) ix.ptr state
@@ -232,16 +256,22 @@ theorem successfulPublishInstallsFields (receipt publisher : AccountView) (progr
 
 private theorem entrypointDispatch (input : Ptr) (state : SvmState)
     (two : state.readU64 input = 2) :
-    ∃ publisher ix programId, entrypoint input state =
-      publish (Input.firstAccount input) publisher programId ix state := by
+    ∃ publisher ix programId,
+      Input.parse2 input state = .ok (Input.firstAccount input, publisher, ix, programId) state ∧
+      entrypoint input state = publish (Input.firstAccount input) publisher programId ix state := by
   have cursor (acc : AccountView) : ∃ next, AccountView.nextCursor acc state = .ok next state :=
     ⟨_, (nextCursor_ok_iff acc _ state state).mpr ⟨rfl, rfl⟩⟩
   obtain ⟨publisher, first⟩ := cursor (Input.firstAccount input)
   obtain ⟨after, second⟩ := cursor publisher
-  refine ⟨publisher, { ptr := after + 8, len := state.readU64 after },
-    after + 8 + state.readU64 after, ?_⟩
-  simp [entrypoint, Input.numAccounts, Input.parse2, Input.skipAccounts, rawLoadU64,
-    Bind.bind, Pure.pure, SolanaM.bind, SolanaM.require, SolanaM.pure, two, first, second]
+  let ix : ByteSlice := { ptr := after + 8, len := state.readU64 after }
+  let programId := after + 8 + state.readU64 after
+  have parsed : Input.parse2 input state =
+      .ok (Input.firstAccount input, publisher, ix, programId) state := by
+    simp [Input.numAccounts, Input.parse2, Input.skipAccounts, rawLoadU64, Bind.bind, Pure.pure,
+      SolanaM.bind, SolanaM.require, SolanaM.pure, two, first, second, ix, programId]
+  refine ⟨publisher, ix, programId, parsed, ?_⟩
+  simp [entrypoint, Input.numAccounts, rawLoadU64, Bind.bind, SolanaM.bind, SolanaM.require,
+    SolanaM.pure, two, parsed]
 
 /-- The wallet-facing instruction dispatcher rejects every instruction targeting an
     already sealed first account, regardless of its other accounts or instruction bytes. -/
@@ -250,7 +280,7 @@ theorem sealedEntrypointUnchanged (input : Ptr) (state : SvmState)
     let (code, after) := SolanaM.runEntry (entrypoint input) state
     code ≠ 0 ∧ after = state := by
   by_cases two : state.readU64 input = 2
-  · obtain ⟨publisher, ix, programId, routed⟩ := entrypointDispatch input state two
+  · obtain ⟨publisher, ix, programId, _, routed⟩ := entrypointDispatch input state two
     have run : SolanaM.runEntry (entrypoint input) state =
         SolanaM.runEntry (publish (Input.firstAccount input) publisher programId ix) state := by
       simp only [SolanaM.runEntry, routed]
@@ -258,6 +288,35 @@ theorem sealedEntrypointUnchanged (input : Ptr) (state : SvmState)
     exact sealedPublishUnchanged _ _ _ _ _ sealed
   · simp [entrypoint, Input.numAccounts, rawLoadU64, Bind.bind, SolanaM.bind, SolanaM.require,
       SolanaM.fail, SolanaM.runEntry, two, Err.invalidArgument]
+
+/-- Success requires exactly two serialized accounts, all publication guards on the
+    actual parsed input, and a zero record version before the instruction. -/
+theorem successfulEntrypointRequiresAuthorization (input : Ptr) (state result : SvmState)
+    (accepted : SolanaM.runEntry (entrypoint input) state = (0, result)) :
+    state.readU64 input = 2 ∧ ∃ publisher ix programId,
+      Input.parse2 input state = .ok (Input.firstAccount input, publisher, ix, programId) state ∧
+      PublishGuards (Input.firstAccount input) publisher programId ix state ∧
+      state.readU64 (AccountView.dataPtr (Input.firstAccount input)) = 0 := by
+  have two : state.readU64 input = 2 := by
+    by_cases rightCount : state.readU64 input = 2
+    · exact rightCount
+    · simp [entrypoint, Input.numAccounts, rawLoadU64, Bind.bind, SolanaM.bind, SolanaM.require,
+        SolanaM.fail, SolanaM.runEntry, rightCount, Err.invalidArgument] at accepted
+  obtain ⟨publisher, ix, programId, parsed, routed⟩ := entrypointDispatch input state two
+  have published : SolanaM.runEntry (publish (Input.firstAccount input) publisher programId ix)
+      state = (0, result) := by
+    simpa only [SolanaM.runEntry, routed] using accepted
+  have unsealed : state.readU64 (AccountView.dataPtr (Input.firstAccount input)) = 0 := by
+    by_cases empty : state.readU64 (AccountView.dataPtr (Input.firstAccount input)) = 0
+    · exact empty
+    · have unchanged := sealedEntrypointUnchanged input state empty
+      rw [accepted] at unchanged
+      exact (unchanged.1 rfl).elim
+  rcases publishDispatch (Input.firstAccount input) publisher programId ix state with
+    ⟨_, nonzero, rejected⟩ | ⟨guards, _⟩
+  · simp only [SolanaM.runEntry, rejected, Prod.mk.injEq] at published
+    exact (nonzero published.1).elim
+  · exact ⟨two, publisher, ix, programId, parsed, guards, unsealed⟩
 
 private theorem initializeRecordWritesWithin (receipt publisherKey digest : Ptr)
     (fits : (AccountView.dataPtr receipt).toNat + 72 ≤ 2 ^ 64) :
@@ -296,10 +355,10 @@ theorem entrypointWritesOnlyReceipt (input : Ptr)
     WritesWithin (inSpan (AccountView.dataPtr (Input.firstAccount input)) recordSize) (entrypoint input) := by
   intro state value result accepted
   by_cases two : state.readU64 input = 2
-  · obtain ⟨publisher, ix, programId, routed⟩ := entrypointDispatch input state two
+  · obtain ⟨publisher, ix, programId, _, routed⟩ := entrypointDispatch input state two
     rw [routed] at accepted
     rcases publishDispatch (Input.firstAccount input) publisher programId ix state with
-        ⟨_, _, rejected⟩ | publishRouted
+        ⟨_, _, rejected⟩ | ⟨_, publishRouted⟩
     · rw [rejected] at accepted
       cases accepted
     · rw [publishRouted] at accepted
