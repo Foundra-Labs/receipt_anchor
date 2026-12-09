@@ -64,6 +64,10 @@ await expectRejection(receipt, publish(receipt, changedBytes), /uninitialized ac
 const empty = await generateKeyPairSigner();
 expectSuccess(await send(createReceipt(empty)));
 const pending = publish(empty);
+await expectRejection(empty, { ...pending, accounts: [pending.accounts[0]] }, /invalid (program )?argument/i);
+await expectRejection(empty, { ...pending, accounts: [
+  ...pending.accounts, { address: receipt.address, role: AccountRole.READONLY },
+] }, /invalid (program )?argument/i);
 await expectRejection(empty, { ...pending, accounts: [
   { address: empty.address, role: AccountRole.WRITABLE }, pending.accounts[1],
 ] }, /missing required signature/i);
@@ -89,5 +93,6 @@ console.log(JSON.stringify({
   binaryBytes: programBytes.length,
   transactionComputeUnits: Number(published.computeUnitsConsumed()),
   rejected: ['changed receipt bytes', 'unexpected publisher', 'wrong program', 'overwrite',
+    'missing account', 'extra account',
     'unsigned receipt', 'unsigned publisher', 'readonly receipt', 'duplicate account', 'short digest', 'wrong owner', 'wrong account size'],
 }, null, 2));
